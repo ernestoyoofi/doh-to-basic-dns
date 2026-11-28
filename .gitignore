@@ -1,0 +1,7 @@
+target/
+.swarm/
+/data/
+certs/
+*.db
+*.db-wal
+*.db-shm

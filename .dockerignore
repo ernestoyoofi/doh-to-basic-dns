@@ -1,0 +1,13 @@
+target
+.git
+.gitignore
+README.md
+monitoring
+Dockerfile
+docker-compose.yml
+.env
+certs
+data
+*.db
+*.db-wal
+*.db-shm

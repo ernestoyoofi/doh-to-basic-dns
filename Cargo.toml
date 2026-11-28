@@ -1,0 +1,42 @@
+[package]
+name = "doh-to-dns"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Read-only plain DNS to encrypted modern DNS bridge with TTL-aware SQLite caching"
+license = "Apache-2.0"
+repository = ""
+
+[dependencies]
+hickory-proto = { version = "0.26.4", default-features = false, features = ["std"] }
+hickory-net = { version = "0.26.4", default-features = false, features = ["tokio", "tls-ring", "https-ring", "quic-ring", "h3-ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal", "process"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+yaml_serde = "0.10"
+tokio-cron-scheduler = "0.15"
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.18", default-features = false, features = ["http-listener"] }
+metrics-process = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pemfile = "2"
+webpki-roots = "1"
+url = "2"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider", "http2", "charset"] }
+http = "1"
+uuid = { version = "1", features = ["v4"] }
+clap = { version = "4", features = ["derive"] }
+async-trait = "0.1"
+futures = "0.3"
+anyhow = "1"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = false

@@ -1,0 +1,140 @@
+# --- Application ---------------------------------------------------------
+app:
+  workdir: /data                             # writable directory for SQLite state
+  log_format: json                           # log output: json | plain
+  log_level: info                            # tracing filter: trace|debug|info|warn|error
+
+# --- Classic DNS listeners (UDP/TCP only) --------------------------------
+listeners:
+  transports: [udp, tcp]                     # transports to bind: udp and/or tcp
+  address: 0.0.0.0                           # IP address to bind listeners on
+  ports: 53                                  # scalar or list, e.g. [53, 8053]
+  max_concurrent: 256                        # max in-flight queries across all ports/transports
+  udp_buffer_bytes: 1232                     # default EDNS UDP payload when client does not advertise one
+
+# --- Encrypted upstreams --------------------------------------------------
+upstream:
+  strict_encrypted: true                     # reject plain DNS upstreams
+  strict_doh_only: false                     # true => only https/h3 upstreams allowed
+  allowed_protocols: [https, h3, tls, quic]  # allowlist: DoH, DoH3, DoT, DoQ
+  allow_plain_dns: false                     # escape hatch; keep false in strict mode
+  no_silent_downgrade: true                  # never downgrade to plain DNS on failure
+  no_source_ip_forwarding: true              # no source IP forwarding; no EDNS Client Subnet source IP
+  mode: fanout                               # fanout | failover
+  fanout: 3                                  # N=min(fanout, configured upstreams)
+  min_success: 1                             # minimum valid answers required before replying
+  agreement: majority                        # majority/quorum answer agreement policy
+  quorum: majority                           # quorum policy alias
+  fallback_on_conflict: true                 # use fallback list when upstream answers conflict
+  fallback_enabled: true                     # enable the fallback upstream list
+  request_timeout_seconds: 3                 # per-upstream response timeout
+  connect_timeout_seconds: 2                 # per-upstream connection timeout
+  retries: 1                                 # retries per upstream before giving up
+  request_dns_id_zero: true                  # send DNS ID 0 to upstreams
+  primary:                                   # main upstream group
+    - name: cloudflare-doh                   # label used in logs/metrics
+      protocol: https                        # DoH HTTP/2
+      url: https://cloudflare-dns.com/dns-query   # DoH endpoint URL (https only)
+      host: cloudflare-dns.com               # TLS/SNI host and dial fallback
+      port: 443                              # upstream port
+      # ip: 1.1.1.1                          # dial IP while SNI/host remains host
+      bootstrap_ips: [1.1.1.1, 1.0.0.1]      # bootstrap resolver IPs for this host
+      server_name: cloudflare-dns.com        # TLS SNI and certificate name
+      path: /dns-query                       # DoH request path
+      method: POST                           # POST | GET
+      # ca_cert_file: /certs/cloudflare-ca.pem  # custom CA certificate file
+      # ca_cert: |                            # inline custom CA certificate
+      #   -----BEGIN CERTIFICATE-----
+      # cert_file: /certs/client.crt          # client certificate for mTLS
+      # key_file: /certs/client.key           # client private key for mTLS
+      insecure_skip_verify: false            # skip TLS verification (unsafe; keep false)
+      min_tls_version: "1.2"                 # minimum TLS version
+      headers:                               # static DoH headers
+        Accept: application/dns-message
+        # Content-Type is set automatically for POST.
+      headers_from_env:                      # header NAME -> value read from environment
+        # X-API-Key: CLOUDFLARE_DOH_TOKEN
+    - name: google-doh3                      # label used in logs/metrics
+      protocol: h3                           # DoH3 HTTP/3
+      url: https://dns.google/dns-query          # DoH endpoint URL (https only)
+      host: dns.google                       # TLS/SNI host and dial fallback
+      port: 443                              # upstream port
+      ip: 8.8.8.8                            # pinned dial IP
+      bootstrap_ips: [8.8.8.8, 8.8.4.4]      # bootstrap resolver IPs for this host
+      server_name: dns.google                # TLS SNI and certificate name
+      method: POST                           # POST | GET
+      # disable_grease: false                # disable QUIC GREASE if needed
+    - name: quad9-dot                        # label used in logs/metrics
+      protocol: tls                          # DoT
+      host: dns.quad9.net                    # TLS/SNI host and dial fallback
+      port: 853                              # upstream port
+      ip: 9.9.9.9                            # pinned dial IP
+      server_name: dns.quad9.net             # TLS SNI and certificate name
+    - name: quad9-doq                        # label used in logs/metrics
+      protocol: quic                         # DoQ
+      host: dns.quad9.net                    # TLS/SNI host and dial fallback
+      port: 853                              # upstream port
+      ip: 9.9.9.9                            # pinned dial IP
+      server_name: dns.quad9.net             # TLS SNI and certificate name
+  fallback:                                  # used when primary group fails or conflicts
+    - name: fallback-doh                     # label used in logs/metrics
+      protocol: https                        # DoH HTTP/2
+      url: https://dns.example.net/dns-query     # DoH endpoint URL (https only)
+      server_name: dns.example.net           # TLS SNI and certificate name
+      method: POST                           # POST | GET
+      headers:                               # static DoH headers
+        Accept: application/dns-message
+
+# --- SQLite cache and query log ------------------------------------------
+cache:
+  sqlite_path: /data/doh-to-dns.db            # SQLite database path
+  query_log_retention_seconds: 86400          # query log retention
+  upstream_log_retention_seconds: 86400       # upstream answer log retention
+  max_cache_entries: 10000                   # maximum cached entries
+  refresh_window_seconds: 30                 # refresh hot entries this many seconds before expiry
+  hot_window_seconds: 300                    # time window used to count hot queries
+  hot_threshold: 3                           # query count that marks an entry hot
+  idle_delete_seconds: 180                   # idle > 3 minutes deleted
+  negative_caching: true                     # cache NXDOMAIN/NODATA when SOA is available
+  serve_stale: false                         # fresh cache only
+  min_ttl_seconds: 0                         # lower TTL clamp
+  max_ttl_seconds: 86400                     # upper TTL clamp
+  cron:                                      # tokio-cron-scheduler jobs
+    refresh_schedule: "*/5 * * * * *"        # hot-refresh job (seconds-first)
+    cleanup_schedule: "0 * * * * *"          # cache cleanup job
+    log_purge_schedule: "0 0 * * * *"        # log retention purge job
+    health_schedule: "0 * * * * *"           # scheduler health job
+
+# --- Static local DNS records --------------------------------------------
+custom_dns:
+  enabled: false                             # enable static local records
+  override_upstream: true                    # local answers take precedence over upstreams
+  local_only_zones: [home.arpa, internal]    # zones answered locally, even offline
+  default_ttl_seconds: 300                   # default TTL for static records
+  records: []                                # static RRs; RFC1035 master format is supported
+    # All known RRs + unknown RRs are supported.
+    # - rr: "router.home.arpa. 300 IN A 192.168.1.1"
+    # - rr: "router.home.arpa. 300 IN AAAA fd00::1"
+    # - rr: "1.1.168.192.in-addr.arpa. 300 IN PTR router.home.arpa."
+    # - rr: "example.local. 300 IN TXT \"v=spf1 -all\""
+    # - rr: "example.local. 300 IN MX 10 mail.example.local."
+    # - rr: "_sip._tcp.example.local. 300 IN SRV 10 5 5060 sipserver.example.local."
+    # - name: example.local.
+    #   type: TYPE65400
+    #   rr_type: 65400
+    #   rdata_hex: deadbeef
+
+# --- Prometheus metrics and Loki-friendly logs ---------------------------
+metrics:
+  enable: true                               # collect and expose metrics
+  label: default                             # global `app` label for Prometheus and Loki
+  address: 0.0.0.0                           # metrics HTTP bind address
+  ports: 4000                                # scalar or list, e.g. [4000, 4001]
+  format: prometheus                         # exposition format; prometheus only
+  include_process_metrics: true              # include process RSS/CPU counters
+  loki_support: true                         # default true; JSON logs for Loki when metrics.enable=true
+
+# --- Logging --------------------------------------------------------------
+logging:
+  format: json                               # log output: json | plain
+  level: info                                # tracing filter: trace|debug|info|warn|error
